@@ -1,9 +1,20 @@
+"""
+Test / simülasyon modu: gerçek videonun üzerine yapay KUŞ ve UÇAK ekler.
+Böylece elinde sadece drone videosu olsa bile sistemin üç sınıfı nasıl
+ayırdığını canlı gösterebilirsin.
+
+Kullanım: python simulate_test.py [--video test.mp4]
+Tuşlar  : b = kuş aç/kapa, a = uçak aç/kapa, SPACE = duraklat, q = çıkış
+"""
+import argparse
+import math
+import os
+import sys
+
 import cv2
 import numpy as np
-import os
-import math
-from collections import deque
-from main import classify_target, SimpleTracker, merge_close_boxes
+
+from detector import DetectionPipeline, draw_hud, draw_tracks, resize_keep_aspect
 
 class SimulationScenario:
     """
@@ -94,127 +105,69 @@ class SimulationScenario:
         return frame
 
 def main():
-    video_path = 'test.mp4'
-    if not os.path.exists(video_path):
-        print(f"HATA: '{video_path}' bulunamadı.")
-        return
+    parser = argparse.ArgumentParser(description="Yapay kuş/uçak eklenmiş test modu")
+    parser.add_argument("--video", help="video dosyası (varsayılan: test.mp4, yoksa demo.mp4)")
+    args = parser.parse_args()
 
+    video_path = args.video or ("test.mp4" if os.path.exists("test.mp4") else "demo.mp4")
+    if not os.path.exists(video_path):
+        print(f"HATA: '{video_path}' bulunamadı. (python create_demo_video.py ile demo üretebilirsin)")
+        return 1
     cap = cv2.VideoCapture(video_path)
-    bg_subtractor = cv2.createBackgroundSubtractorMOG2(history=500, varThreshold=50, detectShadows=True)
-    tracker = SimpleTracker(max_distance=120, max_trace=60)
+    ok, first = cap.read()
+    if not ok:
+        print(f"HATA: '{video_path}' okunamadı.")
+        return 1
+    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+
+    pipeline = DetectionPipeline(min_pixels=20)
     sim = SimulationScenario()
-    
+
     print("=" * 65)
     print("      DRONE / KUS / UCAK AYRIMI TEST VE SIMULASYON MODU")
     print("=" * 65)
-    print("Kontroller:")
-    print("  'b' tuşu: Yapay Kuşu Aç / Kapat")
-    print("  'a' tuşu: Yapay Uçağı Aç / Kapat")
-    print("  'q' tuşu: Çıkış yap")
+    print(f"Video: {video_path}")
+    print("  'b' : Yapay kuşu aç / kapat")
+    print("  'a' : Yapay uçağı aç / kapat")
+    print("  SPACE: duraklat,  'q': çıkış")
     print("=" * 65)
 
     frame_idx = 0
+    paused = False
     while True:
-        ret, frame = cap.read()
-        if not ret:
-            # Döngüsel test için video bittiğinde başa sar
-            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            continue
-            
-        frame_idx += 1
-        frame = cv2.resize(frame, (1024, 576))
-        
-        # Test nesnelerini (Kuş ve Uçak) görüntüye ekle
-        frame = sim.inject_objects(frame, frame_idx)
-        
-        # Arka plan çıkarıcıyı uygula
-        fg_mask = bg_subtractor.apply(frame)
-        
-        # Morfolojik temizleme ve birleştirme
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        fg_mask = cv2.erode(fg_mask, kernel, iterations=1)
-        
-        dilate_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (35, 15))
-        fg_mask = cv2.dilate(fg_mask, dilate_kernel, iterations=2)
-        
-        _, fg_mask = cv2.threshold(fg_mask, 254, 255, cv2.THRESH_BINARY)
-        
-        closing_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (70, 30))
-        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, closing_kernel)
-        
-        # Konturları bul
-        contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
-        raw_boxes = []
-        for cnt in contours:
-            area = cv2.contourArea(cnt)
-            # Yapay uzaktaki uçak veya kuşu da yakalamak için eşik 300 piksel
-            if area > 300:
-                raw_boxes.append(cv2.boundingRect(cnt))
-                
-        merged_boxes = merge_close_boxes(raw_boxes, max_dist_x=120, max_dist_y=60)
-        
-        detections = []
-        for (x, y, w, h) in merged_boxes:
-            cX = x + w // 2
-            cY = y + h // 2
-            detections.append({'box': (x, y, w, h), 'centroid': (cX, cY)})
-            
-        tracks = tracker.update(detections)
-        
-        drone_count = 0
-        kus_count = 0
-        ucak_count = 0
-        
-        for track_id, track_data in tracks.items():
-            trace = track_data['centroids']
-            x, y, w, h = track_data['box']
-            label_name = track_data['label']
-            color = track_data['color']
-            ar = track_data['ar']
-            
-            if label_name == "DRONE": drone_count += 1
-            elif label_name == "KUS": kus_count += 1
-            elif label_name == "UCAK": ucak_count += 1
-            
-            # Kutu ve etiket çiz
-            cv2.rectangle(frame, (x, y), (x+w, y+h), color, 2)
-            label = f"{label_name} - {ar:.2f}"
-            text_y = y - 10 if y - 10 > 10 else y + 20
-            cv2.putText(frame, label, (x, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
-            
-            # Yörünge izi
-            for i in range(1, len(trace)):
-                if trace[i - 1] is None or trace[i] is None:
-                    continue
-                thickness = max(1, int(np.sqrt(64 / float(len(trace) - i + 1)) * 2))
-                cv2.line(frame, trace[i - 1], trace[i], color, thickness)
-                
-        # Bilgi Paneli (HUD Overlay)
-        overlay = frame.copy()
-        cv2.rectangle(overlay, (15, 12), (540, 56), (20, 20, 20), -1)
-        cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
-        cv2.putText(frame, f"DRONE: {drone_count}", (25, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-        cv2.putText(frame, f"KUS: {kus_count}", (160, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
-        cv2.putText(frame, f"UCAK: {ucak_count}", (275, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 215, 255), 2)
-        cv2.putText(frame, f"[B: Kus | A: Ucak]", (395, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1)
+        if not paused:
+            ret, frame = cap.read()
+            if not ret:
+                # Döngüsel test: başa sar ve arka plan modelini sıfırla
+                # (aksi halde atlama anında tüm kare "hareketli" görünür)
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                pipeline.reset()
+                continue
+            frame_idx += 1
+            frame = resize_keep_aspect(frame, 1024)
+            frame = sim.inject_objects(frame, frame_idx)
+            tracks, masks = pipeline.process(frame)
+            counts = draw_tracks(frame, tracks)
+            draw_hud(frame, counts, extra="[B: Kus | A: Ucak | SPACE: Duraklat | Q: Cikis]")
 
-        cv2.imshow("Drone / Kus / Ucak Ayrımı Simülasyonu", frame)
-        cv2.imshow("Arka Plan Maskesi", fg_mask)
-        
-        key = cv2.waitKey(25) & 0xFF
-        if key == ord('q'):
+        cv2.imshow("Drone / Kus / Ucak - Simulasyon", frame)
+        cv2.imshow("On Plan Maskesi", masks["clean"])
+        key = cv2.waitKey(0 if paused else 25) & 0xFF
+        if key in (ord("q"), 27):
             break
-        elif key == ord('b'):
+        if key == ord(" "):
+            paused = not paused
+        elif key == ord("b"):
             sim.bird_active = not sim.bird_active
-            print(f"Kuş durumu: {'Aktif' if sim.bird_active else 'Devre Dışı'}")
-        elif key == ord('a'):
+            print(f"Kuş: {'Aktif' if sim.bird_active else 'Devre dışı'}")
+        elif key == ord("a"):
             sim.plane_active = not sim.plane_active
-            print(f"Uçak durumu: {'Aktif' if sim.plane_active else 'Devre Dışı'}")
+            print(f"Uçak: {'Aktif' if sim.plane_active else 'Devre dışı'}")
 
     cap.release()
     cv2.destroyAllWindows()
+    return 0
 
-if __name__ == '__main__':
-    main()
 
+if __name__ == "__main__":
+    sys.exit(main())

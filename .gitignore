@@ -8,3 +8,6 @@ __pycache__/
 ## Editör
 .vscode/
 .idea/
+
+## Üretilen demo etiketleri
+*_gt.json
