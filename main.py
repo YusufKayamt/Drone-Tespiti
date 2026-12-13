@@ -83,7 +83,8 @@ def main():
             inst = 1.0 / max(now - t_prev, 1e-6)
             fps = inst if fps is None else 0.9 * fps + 0.1 * inst
             t_prev = now
-            draw_hud(frame, counts, fps, extra=f"Kare: {frame_count}")
+            mode = "HAREKETLI (kare farki)" if pipeline.camera_moving else "SABIT (MOG2)"
+            draw_hud(frame, counts, fps, extra=f"Kare: {frame_count}  |  Kamera: {mode}")
             frame_count += 1
 
             if args.save:

@@ -29,58 +29,73 @@ Kod: [detector.py](detector.py)
 
 1. **Boyut normalizasyonu:** Genişlik 1024 px yapılır, **en-boy oranı korunur**
    (oran bozulsaydı sınıflandırmanın ana özelliği olan en-boy oranı da bozulurdu).
-2. **Sahne değişimi tespiti:** Ardışık karelerin histogram mesafesi (Bhattacharyya) büyükse ya da keskinlik
-   (Laplace varyansı) birden 2 katından fazla değişirse (kurgu kesmesi, odak değişimi) arka plan modeli sıfırlanır.
-3. **Arka plan çıkarma (MOG2):** Her piksel bir Gauss karışımıyla modellenir, modele uymayan pikseller ön plandır.
-   Gölge pikselleri (127) eşikleme ile atılır.
-4. **Morfolojik işlemler:**
+2. **Sahne değişimi tespiti:** Görüntü keskinliği (Laplace varyansı) birden 2 katından fazla değişirse
+   (odak değişimi), histogram mesafesi (Bhattacharyya) çok büyükse (kurgu kesmesi) ya da 3 kare üst üste
+   ekranın %35'inden fazlası hareketli görünürse arka plan modeli sıfırlanır.
+3. **Kamera hareketi tahmini:** Ardışık kareler arasındaki kayma **faz korelasyonu** ile
+   (Fourier uzayında çapraz güç spektrumu) ölçülür. Takip edilen hedeflerin bölgesi maskelenir ki
+   kamera yerine hedefin hareketi ölçülmesin. Medyan kayma 1.5 px/kareyi aşarsa **hareketli kamera** moduna geçilir.
+4. **Ön plan çıkarma** (iki mod):
+   - *Sabit kamera: MOG2 arka plan çıkarma.* Her piksel bir Gauss karışımıyla modellenir, modele uymayan
+     pikseller ön plandır. Gölge pikselleri (127) eşikleme ile atılır.
+   - *Hareketli kamera: hareket telafili üç kare farkı.* t-1 ve t-2 kareleri kamera kaymasına göre hizalanır.
+     `|t - (t-1)|` ve `|t - (t-2)|` farklarının ikisi de eşiği aşan pikseller hareketlidir.
+     Eşik, gürültüden (medyan mutlak sapma) otomatik hesaplanır. Bu mod MOG2 ısınırken de kullanılır.
+     Ayrıca izler kamera kaymasıyla birlikte kaydırılır, böylece hız ve rota sahneye göre ölçülür.
+5. **Morfolojik işlemler:**
    - *Açma (erosion + dilation, 3x3):* tuz-biber gürültüsünü siler. Bu **temiz maske**dir.
    - *Genişletme + kapanma:* aynı nesnenin kopuk parçalarını (gövde, pervane) tek lekede birleştirir.
-5. **Kontur analizi:** Lekelerden aday bölgeler çıkarılır, yakın kutular birleştirilir.
+6. **Kontur analizi:** Lekelerden aday bölgeler çıkarılır, yakın kutular birleştirilir.
    Her bölgede temiz maskedeki gerçek piksellerden **sıkı kutu** alınır. Genişletme kutuyu şişirdiği için
    ölçümler şişmiş kutudan değil buradan yapılır.
-6. **Seçici arka plan güncellemesi:** Doğrulanmış ve yer değiştirmiş hedeflerin pikselleri modele öğretilmez.
+7. **Seçici arka plan güncellemesi:** Doğrulanmış ve yer değiştirmiş hedeflerin pikselleri MOG2'ye öğretilmez.
    Böylece **havada asılı kalan (hover) drone arka plana karışıp kaybolmaz**. Bu, arka plan çıkarmanın bilinen zaafıdır.
-7. **Hayalet (ghost) bastırma:** Arka plana karışmış bir nesne ayrılınca eski yerinde sahte ön plan oluşur.
+8. **Hayalet (ghost) bastırma:** Arka plana karışmış bir nesne ayrılınca eski yerinde sahte ön plan oluşur.
    Gerçek nesnenin kenarları (Sobel gradyanı) şu anki karede, hayaletinki ise sadece arka plan görüntüsünde vardır.
    Bu karşılaştırmayla hayaletler silinir.
-8. **Takip:** Mesafe tabanlı global açgözlü eşleştirme yapılır, hız ile bir sonraki konum tahmin edilir.
+9. **Takip:** Mesafe tabanlı global açgözlü eşleştirme yapılır, hız ile bir sonraki konum tahmin edilir.
    10 kareye kadar kayıp toleransı vardır, 3 kez doğrulanmamış izler gösterilmez.
-9. **Kural tabanlı sınıflandırma** (son 15-20 karenin geçmişinden):
+10. **Kural tabanlı sınıflandırma** (son 15-20 karenin geçmişinden):
 
 | Sınıf | Kural |
 |---|---|
-| KUŞ | Kanat çırpma: yükseklikte ≥3 yön değişimi **ve** göreli std ≥ %10, **veya** dar/dikey form (en-boy < 1.2) |
+| KUŞ | Kanat çırpma: kutu yüksekliğinde ≥3 yön değişimi **ve** göreli std ≥ %15 |
 | UÇAK | Doğrusallık ≥ 0.95, hız ≥ 6 px/kare, **sabit hız** (değişkenlik katsayısı ≤ 0.25), en-boy ≥ 1.6 |
 | DRONE | Diğer katı gövdeli hedefler (asılı kalabilir, hızlanıp yavaşlar, yön değiştirir) |
 
+   Yalnızca en-boy oranına bakarak kuş denmez, çünkü alttan görülen drone da kare görünür.
    Kararlar son 15 karenin **çoğunluk oylaması** ile verilir, bu da titremeyi önler.
    İlk 8 karede hedef `ANALIZ` (gri) gösterilir. Kadraj kenarında kırpılmış kareler ölçüme katılmaz.
 
-## Değerlendirme (sentetik demo, 900 kare)
+## Değerlendirme
+
+### Sentetik demo (900 kare, gerçek etiketli)
 `python evaluate.py` çıktısı:
 
 | Sınıf | Tespit oranı | Sınıflandırma doğruluğu |
 |---|---|---|
 | DRONE | %95.7 | %100.0 |
-| KUŞ | %97.2 | %99.5 |
+| KUŞ | %97.5 | %97.8 |
 | UÇAK | %92.8 | %100.0 |
 
-Genel sınıflandırma doğruluğu %99.8, yanlış alarm 0. Kaçırılan kareler hedefin ekrana girip çıktığı
-ve ilk `ANALIZ` kareleridir. ~30 FPS'de gerçek zamanlı çalışır.
+Genel sınıflandırma doğruluğu %99.1, yanlış alarm 0. Kaçırılan kareler hedefin ekrana girip çıktığı
+ve ilk `ANALIZ` kareleridir.
 
-## Gerçek video testi
-12 saniyelik, 1080p, elde çekilmiş, flu bulut arka planlı DJI drone videosu (301 kare):
-- Drone hareket etmeye başladığı 33. kareden kadrajdan çıktığı 271. kareye kadar kesintisiz takip edildi,
-  227 karenin tamamında **DRONE** olarak sınıflandı.
-- Videonun sonundaki odak değişimi sahne değişimi olarak yakalandı, yanlış alarm oluşmadı.
-- İlk ~1.3 saniyede tespit yok: drone ilk karede asılı durduğu için arka planın parçası sanılıyor.
-  Hareket edince yakalanıyor ve geride kalan hayalet bastırılıyor.
+### Gerçek videolar (stok drone videoları, videolar depoda yoktur)
+
+| Video | Özellik | Sonuç |
+|---|---|---|
+| test.mp4 (301 kare) | Elde çekim, flu bulut arka plan, sonda odak değişimi | 254 kare DRONE, hiç yanlış sınıf yok. Odak değişimi yakalandı |
+| drone1.mp4 (503 kare) | Sabit kamera, mavi gökyüzü, hover | 487 kare DRONE, hiç yanlış sınıf yok |
+| drone2.mp4 (256 kare) | **Dikey telefon videosu, kamera hareketli**, alttan görünüm | 247 kare DRONE, tek iz, yanlış alarm yok |
+
+İşleme hızı 1080p videolarda ~20-25 FPS'dir (video çözme dahil).
 
 ## Sınırlamalar
-- Sabit ya da yavaş hareket eden kamera varsayılır. Arka plan flu değilse kamera kayması yanlış alarm üretir
-  (ön plan oranı %35'i aşan kareler atlanır).
+- Kamera hareketi yalnızca **öteleme** olarak modellenir. Hızlı dönme ya da zoom'da kare farkı modu yanlış alarm üretebilir.
+- Hareketli kamera modunda kameranın takip ettiği ve görüntüde hiç kıpırdamayan bir hedef zayıf görünür
+  (pervane hareketi ve küçük kaymalar sayesinde pratikte yakalanır).
 - İlk karede hareketsiz duran hedef, hareket edene kadar görülmez.
 - Eşikler piksel/kare cinsindendir ve hedefin uzaklığına bağlıdır. Çok uzak bir uçak yavaş görünüp drone sanılabilir.
-- Sentetik test rotaları sabittir. Gerçek videolarda eşiklerin ayarlanması gerekebilir.
-- Bulutlu/hareketli arka planda (ağaç, su) yanlış alarm artabilir.
+- Gerçek kuş ve uçak videolarıyla henüz test edilmedi. Bu sınıflar sentetik demo ve simülasyon modunda gösterilir.
+- Hareketli arka planda (ağaç, su) yanlış alarm artabilir.

@@ -148,7 +148,8 @@ def main():
             frame = sim.inject_objects(frame, frame_idx)
             tracks, masks = pipeline.process(frame)
             counts = draw_tracks(frame, tracks)
-            draw_hud(frame, counts, extra="[B: Kus | A: Ucak | SPACE: Duraklat | Q: Cikis]")
+            mode = "HAREKETLI" if pipeline.camera_moving else "SABIT"
+            draw_hud(frame, counts, extra=f"[B: Kus | A: Ucak | SPACE: Duraklat | Q: Cikis]  Kamera: {mode}")
 
         cv2.imshow("Drone / Kus / Ucak - Simulasyon", frame)
         cv2.imshow("On Plan Maskesi", masks["clean"])

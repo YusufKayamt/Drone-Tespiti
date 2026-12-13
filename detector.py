@@ -32,13 +32,18 @@ COLORS = {
 
 # Sınıflandırma eşikleri (1024 px genişlik ve ~30 fps için ayarlandı)
 MIN_HISTORY = 8          # karar vermek için gereken minimum kare sayısı
-BIRD_MAX_AR = 1.20       # bundan dar/dikey formlar kuş kabul edilir
 FLAP_MIN_SIGN_CHANGES = 3
-FLAP_MIN_REL_STD = 0.10  # yükseklik std / ortalama yükseklik
+FLAP_MIN_REL_STD = 0.15  # yükseklik std / ortalama yükseklik
 PLANE_MIN_LINEARITY = 0.95
 PLANE_MIN_SPEED = 6.0    # px / kare
 PLANE_MIN_AR = 1.60
 PLANE_MAX_SPEED_CV = 0.25  # hız değişkenlik katsayısı: uçak sabit hızla uçar
+
+
+# Kamera hareketi
+MOTION_WIDTH = 256       # faz korelasyonu bu genişlikte yapılır (hız için)
+CAM_MOVE_ON = 1.5        # medyan kayma (px/kare) bunu aşarsa "hareketli kamera" modu
+CAM_MOVE_OFF = 0.6       # bunun altına inerse tekrar "sabit kamera" modu
 
 
 def resize_keep_aspect(frame, target_width=TARGET_WIDTH):
@@ -94,13 +99,14 @@ def compute_features(sizes, centroids):
 def classify_features(f):
     """
     Kural tabanlı karar:
-      KUS   : kanat çırpma (yükseklik osilasyonu) VEYA dar/dikey form
+      KUS   : kanat çırpma (yükseklikte belirgin ve tekrarlı osilasyon)
+              (Yalnızca en-boy oranına bakılmaz: alttan görülen drone da kare görünür.)
       UCAK  : doğrusal + hızlı + sabit hızlı rota VE yatay ince-uzun gövde
       DRONE : diğer katı gövdeli hedefler (asılı kalabilir, yön değiştirebilir)
     """
     is_flapping = (f["sign_changes"] >= FLAP_MIN_SIGN_CHANGES
                    and f["rel_std"] >= FLAP_MIN_REL_STD)
-    if is_flapping or f["ar"] < BIRD_MAX_AR:
+    if is_flapping:
         return "KUS"
     if (f["linearity"] >= PLANE_MIN_LINEARITY and f["speed"] >= PLANE_MIN_SPEED
             and f["speed_cv"] <= PLANE_MAX_SPEED_CV and f["ar"] >= PLANE_MIN_AR):
@@ -139,6 +145,16 @@ class Track:
             k = self.missed + 1
             return x + (x - px) * k, y + (y - py) * k
         return x, y
+
+    def shift(self, dx, dy):
+        """Kamera hareketini telafi et: geçmiş konumları kamerayla birlikte kaydır."""
+        self.centroids = deque(((x + dx, y + dy) for x, y in self.centroids),
+                               maxlen=self.centroids.maxlen)
+        self.feat_centroids = deque(((x + dx, y + dy) for x, y in self.feat_centroids),
+                                    maxlen=self.feat_centroids.maxlen)
+        self.origin = (self.origin[0] + dx, self.origin[1] + dy)
+        x, y, w, h = self.box
+        self.box = (int(round(x + dx)), int(round(y + dy)), w, h)
 
     def add(self, box, centroid, partial=False):
         self.box = box
@@ -209,6 +225,10 @@ class CentroidTracker:
 
         return self.visible_tracks()
 
+    def shift(self, dx, dy):
+        for t in self.tracks.values():
+            t.shift(dx, dy)
+
     def visible_tracks(self):
         """Bu karede görülen ve en az min_hits kez doğrulanmış izler."""
         return [t for t in self.tracks.values() if t.missed == 0 and t.hits >= self.min_hits]
@@ -255,7 +275,7 @@ def _gradient(gray):
 class DetectionPipeline:
     def __init__(self, min_pixels=25, warmup_frames=15, max_foreground_ratio=0.35,
                  selective_update=True, protect_min_hits=10, protect_min_travel=30,
-                 ghost_ratio=1.5, history=500, scene_hist_threshold=0.03,
+                 ghost_ratio=1.5, history=500, scene_hist_threshold=0.10,
                  scene_sharpness_ratio=2.0):
         """
         min_pixels          : temiz maskede bir hedefin sahip olması gereken min. piksel sayısı
@@ -279,6 +299,7 @@ class DetectionPipeline:
         self.scene_sharpness_ratio = scene_sharpness_ratio
         self._prev_scene = None
         self.scene_changes = 0
+        self._overflow_frames = 0
         self.tracker = None
         self.reset()
 
@@ -291,6 +312,16 @@ class DetectionPipeline:
         self.tracker = CentroidTracker()
         self.tracker.next_id = next_id  # sıfırlamadan sonra da ID'ler tekrar etmesin
         self.frame_idx = 0
+        # Kamera hareketi / kare farkı durumu
+        self.bg_age = 0               # MOG2 modelinin yaşı (kare)
+        self._bg_stale = False        # kamera hareket ettiyse model geçersizdir
+        self.camera_moving = False
+        self.camera_shift = (0.0, 0.0)
+        self._prev_motion = None
+        self._hann = None
+        self._shift_mags = deque(maxlen=5)
+        self._gray_hist = deque(maxlen=2)
+        self._last_shift = (0.0, 0.0)
 
     def _is_scene_change(self, frame):
         """
@@ -313,7 +344,7 @@ class DetectionPipeline:
     def _protected_regions(self, shape, pad=25):
         """Korunacak bölgeler: yeterince doğrulanmış VE gerçekten yer değiştirmiş izler
         (yerinde sallanan ağaç gibi yanlış alarmlar korunmaz)."""
-        if self.frame_idx <= self.warmup_frames:
+        if self.bg_age <= self.warmup_frames:
             return []
         H, W = shape[:2]
         regions = []
@@ -361,41 +392,134 @@ class DetectionPipeline:
                 mask[y0:y1, x0:x1][comp.astype(bool)] = 0
         return mask
 
+    def _estimate_camera_shift(self, gray):
+        """
+        Kamera hareketi tahmini: ardışık karelerin faz korelasyonu (Fourier uzayında
+        çapraz güç spektrumu). Takip edilen hedeflerin bölgesi maskelenir ki kamera yerine
+        hedefin hareketi ölçülmesin. Dönen (dx, dy): önceki karedeki içerik bu karede
+        (x+dx, y+dy) konumundadır.
+        """
+        k = MOTION_WIDTH / float(gray.shape[1])
+        size = (MOTION_WIDTH, int(round(gray.shape[0] * k)))
+        small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+        small = cv2.GaussianBlur(small, (0, 0), 1.5)
+        prev, self._prev_motion = self._prev_motion, small
+        if prev is None or prev.shape != small.shape:
+            return 0.0, 0.0
+        a, b = prev.copy(), small.copy()
+        fill_a, fill_b = float(np.median(a)), float(np.median(b))
+        for t in self.tracker.tracks.values():
+            x, y, w, h = t.box
+            x0, y0 = max(0, int((x - 15) * k)), max(0, int((y - 15) * k))
+            x1, y1 = int((x + w + 15) * k) + 1, int((y + h + 15) * k) + 1
+            a[y0:y1, x0:x1] = fill_a
+            b[y0:y1, x0:x1] = fill_b
+        if self._hann is None or self._hann.shape != small.shape:
+            self._hann = cv2.createHanningWindow(size, cv2.CV_32F)
+        (dx, dy), response = cv2.phaseCorrelate(a, b, self._hann)
+        if response < 0.05:  # güvenilmez tepe: kayma yok say
+            return 0.0, 0.0
+        return dx / k, dy / k
+
+    def _frame_difference(self, gray, shift):
+        """
+        Hareket telafili üç kare farkı: t-1 ve t-2 kareleri kamera kaymasına göre
+        hizalanır; |t - (t-1)| VE |t - (t-2)| ikisi de eşiği aşan pikseller hareketlidir.
+        (İkisinin kesişimi, nesnenin eski konumundaki "çift görüntüyü" bastırır.)
+        """
+        if len(self._gray_hist) < 2:
+            return np.zeros_like(gray)
+        g2, g1 = self._gray_hist
+        H, W = gray.shape
+        s1 = shift
+        s2 = (shift[0] + self._last_shift[0], shift[1] + self._last_shift[1])
+        a1 = cv2.warpAffine(g1, np.float32([[1, 0, s1[0]], [0, 1, s1[1]]]), (W, H),
+                            borderMode=cv2.BORDER_REPLICATE)
+        a2 = cv2.warpAffine(g2, np.float32([[1, 0, s2[0]], [0, 1, s2[1]]]), (W, H),
+                            borderMode=cv2.BORDER_REPLICATE)
+        d1 = cv2.absdiff(gray, a1)
+        d2 = cv2.absdiff(gray, a2)
+        sigma = 1.4826 * float(np.median(d1[::4, ::4]))
+        thr = max(15.0, 4.0 * sigma)
+        fg = cv2.bitwise_and((d1 > thr).astype(np.uint8), (d2 > thr).astype(np.uint8)) * 255
+        # Hizalama sonrası geçersiz kalan kenar bandını at
+        b = int(math.ceil(max(abs(s1[0]), abs(s1[1]), abs(s2[0]), abs(s2[1])))) + 2
+        fg[:b, :] = 0
+        fg[-b:, :] = 0
+        fg[:, :b] = 0
+        fg[:, -b:] = 0
+        return fg
+
+    def _mog2_foreground(self, frame):
+        """Sabit kamera: MOG2 + seçici arka plan güncellemesi. (fg, bg_img) döndürür."""
+        if self._bg_stale:
+            # Kamera durdu: eski model geçersiz, yeniden öğren
+            self.bg = cv2.createBackgroundSubtractorMOG2(history=self.history, varThreshold=50,
+                                                         detectShadows=True)
+            self.bg_age = 0
+            self._bg_stale = False
+        self.bg_age += 1
+        # Öğrenme oranı: başta hızlı (1/n), sonra 1/history
+        lr = 1.0 / min(self.bg_age, self.history)
+        protected = self._protected_regions(frame.shape) if self.selective_update else []
+        if not protected:
+            return self.bg.apply(frame, learningRate=lr), None
+        # 1) Maske, modeli GÜNCELLEMEDEN hesaplanır
+        fg = self.bg.apply(frame, learningRate=0)
+        # 2) Seçici arka plan güncellemesi: doğrulanmış hedeflerin pikselleri modele
+        #    arka plan (+ gerçekçi sensör gürültüsü) olarak verilir. Böylece havada
+        #    asılı kalan (hover) drone arka plana karışıp kaybolmaz.
+        bg_img = self.bg.getBackgroundImage()
+        freeze = np.zeros(fg.shape, np.uint8)
+        for (x0, y0, x1, y1) in protected:
+            freeze[y0:y1, x0:x1] = fg[y0:y1, x0:x1]
+        freeze = cv2.dilate(freeze, self.freeze_kernel)
+        learn = frame.copy()
+        sel = freeze > 0
+        noise = np.empty(frame.shape, np.float32)
+        cv2.randn(noise, 0, self._noise_sigma(frame, bg_img))
+        learn[sel] = np.clip(bg_img[sel] + noise[sel], 0, 255).astype(np.uint8)
+        self.bg.apply(learn, learningRate=lr)
+        return fg, bg_img
+
     def detect(self, frame):
         """Bir kareden tespit listesi ve ara maskeleri döndürür."""
         if self._is_scene_change(frame):
             self.scene_changes += 1
-            self.reset()  # arka planı yeniden öğren (ısınma süresi baştan başlar)
+            self.reset()  # arka planı yeniden öğren
         self.frame_idx += 1
-        # Öğrenme oranı: başta hızlı (1/n), sonra 1/history
-        lr = 1.0 / min(self.frame_idx, self.history)
-        protected = self._protected_regions(frame.shape) if self.selective_update else []
 
-        if protected:
-            # 1) Maske, modeli GÜNCELLEMEDEN hesaplanır
-            fg = self.bg.apply(frame, learningRate=0)
-            # 2) Seçici arka plan güncellemesi: doğrulanmış hedeflerin pikselleri modele
-            #    arka plan (+ gerçekçi sensör gürültüsü) olarak verilir. Böylece havada
-            #    asılı kalan (hover) drone arka plana karışıp kaybolmaz.
-            bg_img = self.bg.getBackgroundImage()
-            freeze = np.zeros(fg.shape, np.uint8)
-            for (x0, y0, x1, y1) in protected:
-                freeze[y0:y1, x0:x1] = fg[y0:y1, x0:x1]
-            freeze = cv2.dilate(freeze, self.freeze_kernel)
-            learn = frame.copy()
-            sel = freeze > 0
-            noise = np.empty(frame.shape, np.float32)
-            cv2.randn(noise, 0, self._noise_sigma(frame, bg_img))
-            learn[sel] = np.clip(bg_img[sel] + noise[sel], 0, 255).astype(np.uint8)
-            self.bg.apply(learn, learningRate=lr)
+        gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+        shift = self._estimate_camera_shift(gray)
+        self.camera_shift = shift
+        self._shift_mags.append(math.hypot(*shift))
+        med = float(np.median(self._shift_mags))
+        if not self.camera_moving and med > CAM_MOVE_ON:
+            self.camera_moving = True
+        elif self.camera_moving and med < CAM_MOVE_OFF:
+            self.camera_moving = False
+
+        if self.camera_moving:
+            # Hareketli kamera: izleri kamerayla kaydır, MOG2'yi beklet
+            self.tracker.shift(*shift)
+            self._bg_stale = True
+            fg_diff = self._frame_difference(gray, shift)
+            fg, bg_img, mode = fg_diff, None, "diff"
         else:
-            fg = self.bg.apply(frame, learningRate=lr)
-            bg_img = None
+            fg_mog, bg_img = self._mog2_foreground(frame)
+            if self.bg_age <= self.warmup_frames:
+                # MOG2 henüz ısınıyor: bu sırada kare farkıyla tespit yap
+                fg, mode = self._frame_difference(gray, shift), "diff"
+            else:
+                fg, mode = fg_mog, "mog2"
+        self._gray_hist.append(gray)
+        self._last_shift = shift
+
         # Gölgeleri at: sadece kesin ön plan (255) kalsın
         _, fg = cv2.threshold(fg, 254, 255, cv2.THRESH_BINARY)
         # Açma = erosion + dilation: tek tük gürültü piksellerini siler
         clean = cv2.morphologyEx(fg, cv2.MORPH_OPEN, self.open_kernel)
-        if self.frame_idx > self.warmup_frames and cv2.countNonZero(clean):
+        if mode == "mog2" and cv2.countNonZero(clean):
             if bg_img is None:
                 bg_img = self.bg.getBackgroundImage()
             clean = self._remove_ghosts(clean, frame, bg_img)
@@ -403,9 +527,16 @@ class DetectionPipeline:
         blob = cv2.dilate(clean, self.dilate_kernel, iterations=1)
         blob = cv2.morphologyEx(blob, cv2.MORPH_CLOSE, self.close_kernel)
 
-        masks = {"clean": clean, "blob": blob}
+        masks = {"clean": clean, "blob": blob, "mode": mode}
         fg_ratio = cv2.countNonZero(clean) / float(clean.size)
-        if self.frame_idx <= self.warmup_frames or fg_ratio > self.max_foreground_ratio:
+        # Üst üste birkaç karede ön planın çok büyük olması: model sahneye uymuyor
+        self._overflow_frames = self._overflow_frames + 1 if fg_ratio > self.max_foreground_ratio else 0
+        if self._overflow_frames >= 3:
+            self._overflow_frames = 0
+            self.scene_changes += 1
+            self.reset()
+            return [], masks
+        if fg_ratio > self.max_foreground_ratio:
             return [], masks
 
         contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -456,7 +587,9 @@ def draw_tracks(frame, tracks):
         trace = list(t.centroids)
         for i in range(1, len(trace)):
             thickness = max(1, int(np.sqrt(64 / float(len(trace) - i + 1)) * 1.5))
-            cv2.line(frame, trace[i - 1], trace[i], color, thickness)
+            p0 = (int(trace[i - 1][0]), int(trace[i - 1][1]))
+            p1 = (int(trace[i][0]), int(trace[i][1]))
+            cv2.line(frame, p0, p1, color, thickness)
     return counts
 
 
