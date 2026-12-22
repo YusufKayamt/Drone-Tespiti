@@ -11,3 +11,8 @@ __pycache__/
 
 ## Üretilen demo etiketleri
 *_gt.json
+
+## Sanal ortam, eğitim önbelleği
+.venv/
+gozlemler.pkl
+*.tmp.mp4

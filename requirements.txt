@@ -1,2 +1,7 @@
+# Çalıştırma
 opencv-python>=4.8
 numpy>=1.24
+# İsteğe bağlı: demo videosunu H.264 ile sıkıştırma
+# imageio-ffmpeg
+# İsteğe bağlı: yeniden eğitim / değerlendirme (Svanström etiketlerini okumak için)
+# mcos-decoder
