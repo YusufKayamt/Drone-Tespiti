@@ -464,7 +464,8 @@ para('Yakın çekim ek verideki (47 video) çapraz doğrulamada, pencere düzeyi
      'ipucunun da devrede olduğu canlı sistemde ise üç proje test videosundaki yakın çekim dronlar da doğru '
      'etiketlenmiştir: drone1 videosunda etiket alan 496 iz-karesinin tamamı, drone2 videosunda 197 iz-karesinin 195\'i '
      'DRONE\'dur; bulutlu test videosunda ana hedef DRONE olarak izlenmiş, ancak bulanık zemin dokusundan kaynaklanan kısa '
-     'ömürlü yanlış izler de oluşmuştur. İşlem hızı, 1024 piksel '
+     'ömürlü yanlış izler de oluşmuştur. Bu üç video son modelin eğitim verisinde de yer aldığından, bu sonuçlar bir genelleme '
+     'ölçüsü değil, canlı sistemin işlevsellik kontrolüdür; genelleme başarısı için yukarıdaki çapraz doğrulama sonuçları esas alınmalıdır. İşlem hızı, 1024 piksel '
      'genişlikte tek iş parçacığıyla saniyede 35–60 karedir; bu, 30 kare/sn videoların gerçek zamanlı işlenmesine yeterlidir.')
 
 # =============================== 4. TARTIŞMA VE SONUÇLAR ===================

@@ -5,30 +5,38 @@ klasik sayısal görüntü işleme tabanlı gerçek zamanlı sistem.
 
 Sayısal Görüntü İşleme dersi dönem projesi — Yusuf Mete Kaya (225541058)
 
-| Teslim | Dosya |
+## Teslim dosyaları (YMH463)
+| Dosya | İçerik |
 |---|---|
-| Rapor (makale formatı) | [rapor/Rapor_Drone_Tespiti.pdf](rapor/Rapor_Drone_Tespiti.pdf) (düzenlenebilir: `.docx`) |
-| Sunum (≤ 5 dk) | [sunum/Sunum_Drone_Tespiti.pptx](sunum/Sunum_Drone_Tespiti.pptx) (demo videosu gömülü; yedek: `_yedek.pdf`) |
-| Demo videosu | [demo_sonuc.mp4](demo_sonuc.mp4) |
-| Kod | aşağıdaki dosyalar |
+| `225541058_YMH463_Kodlar.zip` | Kaynak kodlar, eğitilmiş model (`model.json`) ve bu README. Veri seti zip'e konmamıştır. |
+| `225541058_YMH463_Rapor.pdf` | Makale formatında rapor |
+| `225541058_YMH463_Sunum.pdf` | Sunum |
 
-## Kurulum ve çalıştırma
-```
-pip install -r requirements.txt
-python main.py --video videolar/drone1.mp4        # herhangi bir video
-python main.py --camera 0                         # web kamerası
-python main.py --video ucus.mp4 --save sonuc.mp4  # sonucu kaydet
-python create_demo_video.py                       # videolar/ klasöründen demo_sonuc.mp4 üretir
-```
+## Veri seti
 
-Tuşlar: `q`/`ESC` çıkış, `SPACE` duraklat, `n` (duraklatılmışken) tek kare ilerle,
-`m` ara adımlar penceresi (aday pikseller, zemin maskesi, hareket maskesi).
+Sistem internetteki hazır, açık erişimli bir veri setiyle eğitildi ve ölçüldü. Veri setinin kendisi teslime
+eklenmemiştir; aşağıdaki bağlantıdan indirilebilir.
 
-Kutu renkleri: **kırmızı** drone, **mavi** kuş, **sarı** uçak, **gri** analiz ediliyor
-(izin henüz 15 karelik geçmişi yok). Etiketteki yüzde, sınıf olasılığıdır.
+**1. Ana veri seti: Svanström Drone Detection Dataset (GitHub)**
+- Bağlantı: https://github.com/DroneDetectionThesis/Drone-detection-dataset
+- Kaynak makale: F. Svanström, F. Alonso-Fernandez, C. Englund, "A dataset for multi-sensor drone detection",
+  *Data in Brief* 39, 107521, 2021.
+- İçerik: Drone, kuş, uçak ve helikopter içeren görünür ışık ve kızılötesi videolar, kare kare etiketli.
+- Kullanılan kısım: `Data/Video_V` klasöründeki görünür ışık (renkli) videoları. 224 video: 114 drone, 51 kuş,
+  59 uçak; toplam 70.199 kare. Videolar 640×512 çözünürlükte, çoğunlukla sabit kamerayla çekilmiş. Her videonun
+  kare kare hedef kutusu ve sınıfı, yanındaki `_LABELS.mat` dosyasındadır.
+- Kullanım amacı: Sınıflandırıcının ağırlıklarının hesaplanması (`train_classifier.py`) ve başarının, aynı
+  kayıt oturumuna ait videolar hiçbir zaman hem eğitimde hem testte olmayacak şekilde gruplu 8 katlı çapraz
+  doğrulama ile ölçülmesi.
 
-`videolar/` klasöründeki örnekler: `ornek_drone.mp4`, `ornek_kus.mp4`, `ornek_ucak.mp4`
-(Svanström veri seti), `ornek_ucak_yakin.webm` (Wikimedia Commons, kamu malı), `drone1.mp4`, `drone2.mp4`.
+**2. Yardımcı veri: Wikimedia Commons serbest lisanslı videolar**
+- 44 yakın çekim drone, kuş ve uçak videosu. Her birinin bağlantısı, yazarı ve lisansı
+  [egitim_ek_kaynaklar.csv](egitim_ek_kaynaklar.csv) dosyasında listelenmiştir.
+- Kullanım amacı: Kameraya yakın, büyük görünen hedeflerde de doğru sınıflandırma için ek eğitim örnekleri.
+
+**Not:** Kendi çektiğimiz birkaç drone videosu canlı demo ve görsel test için kullanıldı. Bunlar ayrı bir veri
+seti olarak teslim edilmemiştir; başarı sonuçları yalnızca Svanström veri setinden hesaplanmıştır. Eğitilmiş model `model.json` olarak zip'in içindedir, bu nedenle sistemi
+çalıştırmak için veri setini indirmek gerekmez. Veri seti yalnızca modeli yeniden eğitmek/ölçmek için gerekir.
 
 ## Dosyalar
 | Dosya | İçerik |
@@ -40,9 +48,8 @@ Kutu renkleri: **kırmızı** drone, **mavi** kuş, **sarı** uçak, **gri** ana
 | [create_demo_video.py](create_demo_video.py) | Birden çok videodan işlenmiş demo videosu |
 | [train_classifier.py](train_classifier.py) | Ağırlıkların gerçek videolardan bulunması + çapraz doğrulama → `model.json`, `sonuclar.json` |
 | [evaluate.py](evaluate.py) | Kayıtlı modeli etiketli videolarda ölçme |
-| [egitim_ek.npz](egitim_ek.npz), [egitim_ek_kaynaklar.csv](egitim_ek_kaynaklar.csv) | Yakın çekim ek eğitim verisi (özellikler) ve kaynak/lisans listesi |
+| [egitim_ek_kaynaklar.csv](egitim_ek_kaynaklar.csv) | Wikimedia Commons ek eğitim videolarının bağlantı / lisans listesi |
 | [sonuclar.json](sonuclar.json) | Çapraz doğrulama sonuçları |
-| `rapor/uretim/`, `sunum/sunum_uret.js` | Rapor şekillerini, raporu ve sunumu üreten betikler |
 
 ## Nasıl çalışır?
 1. **Ön işleme:** Kare, en-boy oranı korunarak 1024 px genişliğe getirilir. 30 fps'ten hızlı videolarda kare atlanır.
@@ -72,6 +79,12 @@ Video doğruluğu %90,0 (bulunamayan 9 video hata sayılırsa %86,4), kare doğr
 **Sınırlılıklar:** süzülen/daire çizen kuşlar drone ile karışabilir; rüzgârla sürüklenen çöp/poşet için etiketli veri
 olmadığından ayrı bir sınıf yoktur; dokulu zemin önünde havada asılı duran drone kaçırılabilir.
 
+## Çalıştırma
+```
+pip install -r requirements.txt
+python main.py --video herhangi_bir_video.mp4
+```
+
 ## Modeli yeniden eğitme / ölçme (isteğe bağlı)
 ```
 git clone https://github.com/DroneDetectionThesis/Drone-detection-dataset
@@ -79,7 +92,3 @@ pip install mcos-decoder
 python train_classifier.py --data Drone-detection-dataset/Data/Video_V     # ~10 dk, model.json yazar
 python evaluate.py --data Drone-detection-dataset/Data/Video_V --videos V_BIRD_045 V_DRONE_001
 ```
-
-## Kaynak veri
-- F. Svanström, F. Alonso-Fernandez, C. Englund, "A dataset for multi-sensor drone detection", *Data in Brief* 39, 107521, 2021.
-- Wikimedia Commons serbest lisanslı videolar: [egitim_ek_kaynaklar.csv](egitim_ek_kaynaklar.csv).

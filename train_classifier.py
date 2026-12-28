@@ -48,7 +48,7 @@ def collect(path):
     cv2.setNumThreads(1)
     gt = load_groundtruth(path[:-4] + "_LABELS.mat")
     cap = cv2.VideoCapture(path)
-    pipe = detector.DetectionPipeline()
+    pipe = detector.TespitHatti()
     n = labelled = found = false_alarms = 0
     tracks = defaultdict(list)
     start = time.perf_counter()
@@ -56,23 +56,23 @@ def collect(path):
         ok, frame = cap.read()
         if not ok:
             break
-        k = detector.TARGET_WIDTH / frame.shape[1]
-        visible, _ = pipe.process(detector.resize_keep_aspect(frame))
+        k = detector.HEDEF_GENISLIK / frame.shape[1]
+        visible, _ = pipe.isle(detector.oranli_boyutlandir(frame))
         box = gt[n] if n < len(gt) else None
         hit = None
         if box is not None:
             labelled += 1
             x, y, w, h = (v * k for v in box)
             for t in visible:
-                cx, cy = t.trace[-1]
+                cx, cy = t.rota[-1]
                 if x - MARGIN <= cx <= x + w + MARGIN and y - MARGIN <= cy <= y + h + MARGIN:
                     hit = t
                     found += 1
                     break
         false_alarms += sum(t is not hit for t in visible)
-        for t in pipe.tracker.tracks.values():
-            if t.missed == 0 and t.obs and t.obs[-1][0] == t.age:
-                tracks[t.id].append((n, t is hit, t.confirmed(), t.obs[-1]))
+        for t in pipe.takipci.izler.values():
+            if t.kacirilan == 0 and t.gozlemler and t.gozlemler[-1][0] == t.yas:
+                tracks[t.kimlik].append((n, t is hit, t.dogrulandi(), t.gozlemler[-1]))
         n += 1
     name = os.path.basename(path)[2:-4]
     return {"name": name, "cls": NAMES[name.split("_")[0]], "frames": n, "labelled": labelled,

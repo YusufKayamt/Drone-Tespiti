@@ -16,3 +16,4 @@ __pycache__/
 .venv/
 gozlemler.pkl
 *.tmp.mp4
+teslim/

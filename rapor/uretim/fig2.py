@@ -10,12 +10,12 @@ OUT = P + 'rapor/sekiller/'
 
 def run_to(f, k):
     c = cv2.VideoCapture(f); fps = c.get(5); st = max(1, round(fps / 30)) if 1 < fps < 300 else 1
-    p = D.DetectionPipeline(); i = done = 0
+    p = D.TespitHatti(); i = done = 0
     while done < k:
         if not c.grab(): break
         i += 1
         if i % st: continue
-        ok, fr = c.retrieve(); fr = D.resize_keep_aspect(fr); tr, m = p.process(fr); done += 1
+        ok, fr = c.retrieve(); fr = D.oranli_boyutlandir(fr); tr, m = p.isle(fr); done += 1
     return fr, tr, m
 
 
@@ -37,8 +37,8 @@ ground = m['ground'] > 0
 b = raw.copy(); b[ground] = (0.5 * b[ground] + [0, 90, 0]).astype(np.uint8)
 cand = cv2.dilate(m['clean'], np.ones((7, 7), np.uint8))
 cand = cv2.cvtColor(255 - cand, cv2.COLOR_GRAY2BGR)
-res = raw.copy(); D.draw_tracks(res, tr)
-x, y, w, h = [t for t in tr if t.label == 'DRONE'][0].box
+res = raw.copy(); D.izleri_ciz(res, tr)
+x, y, w, h = [t for t in tr if t.etiket == 'DRONE'][0].kutu
 for im in (cand,):
     cv2.circle(im, (x + w // 2, y + h // 2), 40, (0, 0, 255), 2)
 tiles = [label(raw.copy(), '(a) Giriş karesi'), label(b, '(b) Zemin maskesi (yeşil)'),
@@ -57,9 +57,9 @@ J = [(V + 'V_DRONE_090.mp4', 150, 'DRONE', '(a) Uzak drone (Svanström)'),
 tiles = []
 for f, k, cls, title in J:
     fr, tr, m = run_to(f, k)
-    D.draw_tracks(fr, tr)
-    t = [t for t in tr if t.label == cls][0]
-    x, y, w, h = t.box
+    D.izleri_ciz(fr, tr)
+    t = [t for t in tr if t.etiket == cls][0]
+    x, y, w, h = t.kutu
     cw, ch = max(480, int(w * 1.8)), max(360, int(h * 2.2))
     cw = max(cw, int(ch * 4 / 3)); ch = int(cw * 3 / 4)
     cx, cy = x + w // 2, y + h // 2 - 10

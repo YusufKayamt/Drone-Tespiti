@@ -21,7 +21,7 @@ import time
 import cv2
 import numpy as np
 
-from detector import DetectionPipeline, draw_hud, draw_tracks, resize_keep_aspect
+from detector import TespitHatti, bilgi_paneli_ciz, izleri_ciz, oranli_boyutlandir
 
 PROCESS_FPS = 30.0  # sınıflandırıcı 30 kare/sn'ye göre eğitildi; daha hızlı videolarda kare atlanır
 
@@ -53,10 +53,18 @@ def open_source(args):
 
 
 def mask_panel(frame, masks):
-    """Ara adımları tek pencerede gösterir: aday maske, gökyüzü/zemin ayrımı, hareket maskesi."""
+    """
+    [SUNUM-M] 'm' tuşuyla açılan "Ara adimlar" penceresi.
+    Ayrı bir hesaplama YAPMAZ: detector.py'deki tespit_et() fonksiyonu her karede ara maskeleri
+    zaten bir sözlükte (masks) döndürüyor; burada sadece bunlar 2x2 ızgaraya dizilir:
+        sol üst : orijinal kare             sağ üst : birleşik aday maske (top-hat VEYA hareket)
+        sol alt : zemin maskesi (beyaz=zemin) sağ alt : hareket maskesi (MOG2 / 3 kare farkı)
+    Maskeler ikili (0/255) gri görüntüdür; yan yana koyabilmek için 3 kanala (BGR) çevrilir,
+    yarı boyuta küçültülür, np.hstack (yatay) ve np.vstack (dikey) ile birleştirilir.
+    """
     h, w = frame.shape[:2]
     tiles = []
-    for key, title in (("clean", "Aday pikseller (top-hat)"), ("ground", "Zemin maskesi"),
+    for key, title in (("clean", "Aday pikseller (top-hat + hareket)"), ("ground", "Zemin maskesi"),
                        ("motion", "Hareket (MOG2 / kare farki)")):
         m = masks.get(key)
         if m is None:
@@ -92,7 +100,7 @@ def main():
     fps_out = fps_in / step
     delay = max(1, int(1000 / fps_out))
 
-    pipeline = DetectionPipeline(min_pixels=args.min_pixels)
+    pipeline = TespitHatti(min_piksel=args.min_pixels)
     writer = None
     show_mask = False
     paused = False
@@ -119,19 +127,19 @@ def main():
             if not ret:
                 print("Video bitti.")
                 break
-            frame = resize_keep_aspect(raw)
-            tracks, masks = pipeline.process(frame)
-            counts = draw_tracks(frame, tracks)
+            frame = oranli_boyutlandir(raw)
+            tracks, masks = pipeline.isle(frame)
+            counts = izleri_ciz(frame, tracks)
             for t in tracks:
-                label_frames[t.label] += 1
-                tracks_seen[t.id] = t.label
+                label_frames[t.etiket] += 1
+                tracks_seen[t.kimlik] = t.etiket
 
             now = time.perf_counter()
             inst = 1.0 / max(now - t_prev, 1e-6)
             fps = inst if fps is None else 0.9 * fps + 0.1 * inst
             t_prev = now
-            mode = "HAREKETLI" if pipeline.camera_moving else "SABIT"
-            draw_hud(frame, counts, fps, extra=f"Kare: {read_count}  |  Kamera: {mode}")
+            mode = "HAREKETLI" if pipeline.kamera_hareketli else "SABIT"
+            bilgi_paneli_ciz(frame, counts, fps, ek=f"Kare: {read_count}  |  Kamera: {mode}")
             frame_count += 1
 
             if args.save:
@@ -156,7 +164,7 @@ def main():
             paused = not paused
         elif key == ord("n"):
             advance = True
-        elif key == ord("m"):
+        elif key == ord("m"):  # [SUNUM-M] maskeler pipeline.isle() dönüşünde hazır geliyor
             show_mask = not show_mask
             if not show_mask:
                 cv2.destroyWindow("Ara adimlar")

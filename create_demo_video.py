@@ -13,7 +13,7 @@ import os
 import cv2
 import numpy as np
 
-from detector import DetectionPipeline, draw_hud, draw_tracks, resize_keep_aspect
+from detector import TespitHatti, bilgi_paneli_ciz, izleri_ciz, oranli_boyutlandir
 
 CANVAS = (1280, 720)
 DEFAULT = [
@@ -59,7 +59,7 @@ def process(path, caption, writer, seconds, index, total):
     card = title_card(caption, f"Bolum {index}/{total}  -  {os.path.basename(path)}")
     for _ in range(36):
         writer.write(card)
-    pipe = DetectionPipeline()
+    pipe = TespitHatti()
     n = i = 0
     while n < seconds * 30:
         if not cap.grab():
@@ -68,10 +68,10 @@ def process(path, caption, writer, seconds, index, total):
         if i % step:
             continue
         ok, frame = cap.retrieve()
-        frame = resize_keep_aspect(frame)
-        tracks, _ = pipe.process(frame)
-        counts = draw_tracks(frame, tracks)
-        draw_hud(frame, counts)
+        frame = oranli_boyutlandir(frame)
+        tracks, _ = pipe.isle(frame)
+        counts = izleri_ciz(frame, tracks)
+        bilgi_paneli_ciz(frame, counts)
         out = fit_canvas(frame)
         put_text(out, caption, (20, CANVAS[1] - 20), 0.7, (255, 255, 255), 2)
         writer.write(out)
